@@ -1,0 +1,6 @@
+# Run command
+
+
+```bash
+uv run fastapi dev backend/main.py
+```
