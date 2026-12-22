@@ -1,30 +1,49 @@
-from fastapi import FastAPI, UploadFile, HTTPException
-from fastapi.responses import Response, HTMLResponse
-from datetime import datetime
-from utils import hash_str
-from database import upload_file_to_db
+import os
+import uuid
+
+from fastapi import FastAPI, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import Response
+
+from database import get_file_from_db, init_db, upload_file_to_db
 
 app = FastAPI()
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=os.getenv("CORS_ORIGINS", "*").split(","),
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+MAX_UPLOAD_SIZE = int(os.getenv("MAX_UPLOAD_SIZE", str(10 * 1024 * 1024)))
 
 
-@app.get("/", response_class=HTMLResponse)
-def read_root():
-    return "<h1>Hello World</h1>"
+@app.on_event("startup")
+def startup():
+    init_db()
 
 
 @app.post("/upload")
 async def upload_file(file: UploadFile):
-    dt = datetime.now().strftime("%Y%m%d%H%M%S")
-    name = hash_str(dt)
+    data = await file.read()
+    if not data:
+        raise HTTPException(status_code=400, detail="Empty file")
+    if len(data) > MAX_UPLOAD_SIZE:
+        raise HTTPException(status_code=413, detail="File too large")
 
-    if not upload_file_to_db(file, name):
-        raise HTTPException(status_code=504, detail="File upload failed")
+    name = uuid.uuid4().hex
+    try:
+        upload_file_to_db(name, data, file.content_type)
+    except Exception:
+        raise HTTPException(status_code=500, detail="File upload failed")
 
-    file.filename = name
-    return {"filename": file.filename}
+    return {"filename": name}
 
 
-@app.get("/get/{filename}")
-def get_file(filename: str, key: str):
-    # TODO
-    pass
+@app.get("/files/{name}")
+def get_file(name: str):
+    row = get_file_from_db(name)
+    if not row:
+        raise HTTPException(status_code=404, detail="File not found")
+    content_type, data = row
+    return Response(content=bytes(data), media_type=content_type or "application/octet-stream")

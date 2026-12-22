@@ -22,6 +22,7 @@
               pkgs.python3
               pkgs.uv
               pkgs.pycharm
+              pkgs.postgresql
             ];
           };
         });
