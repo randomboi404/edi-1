@@ -1,7 +1,7 @@
 import { MAX_UPLOAD_BYTES, normalizeApiBaseUrl } from './format'
 
 export const DEFAULT_API_BASE_URL = normalizeApiBaseUrl(
-  import.meta.env.VITE_API_BASE_URL || (import.meta.env.DEV ? '/api' : 'http://localhost:8000'),
+  import.meta.env.VITE_API_BASE_URL || (import.meta.env.DEV ? '/api' : 'https://edi-1.onrender.com'),
 )
 
 /**
@@ -29,7 +29,7 @@ function parseErrorMessage(status, responseText, fallback) {
   if (status === 413) return detail || 'File exceeds the 10 MB upload limit.'
   if (status === 429) return detail || 'Upload rate limit reached (10 files per minute). Please wait a moment.'
   if (status === 404) return detail || 'File not found.'
-  if (status >= 500) return detail || 'Server error while reaching FastAPI backend or PostgreSQL storage.'
+  if (status >= 500) return detail || 'Server error while storing or retrieving file.'
   return detail || fallback || `Request failed with status ${status}`
 }
 
@@ -78,11 +78,7 @@ export function uploadFileWithProgress(apiBaseUrl, file, onProgress) {
     }
 
     xhr.onerror = () => {
-      reject(
-        new Error(
-          `Cannot reach backend at ${normalizeApiBaseUrl(apiBaseUrl)}. Make sure FastAPI and PostgreSQL are running.`,
-        ),
-      )
+      reject(new Error('Cannot reach server. Please try again in a moment.'))
     }
 
     const formData = new FormData()
@@ -101,9 +97,7 @@ export async function fetchFileById(apiBaseUrl, fileId, signal) {
     response = await fetch(url, { method: 'GET', signal })
   } catch (err) {
     if (err && err.name === 'AbortError') throw err
-    throw new Error(
-      `Cannot reach backend at ${normalizeApiBaseUrl(apiBaseUrl)}. Make sure FastAPI and PostgreSQL are running.`,
-    )
+    throw new Error('Cannot reach server. Please try again in a moment.')
   }
 
   if (!response.ok) {

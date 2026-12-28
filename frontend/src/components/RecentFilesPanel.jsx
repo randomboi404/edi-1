@@ -1,18 +1,11 @@
 import { useState } from 'react'
-import { getDirectFileUrl } from '../utils/api'
-import { formatBytes, formatTimestamp, getFileCategory, toAbsoluteUrl } from '../utils/format'
-import {
-  IconCheck,
-  IconCopy,
-  IconDownload,
-  IconEye,
-  IconTrash,
-} from './Icons'
+import { buildShareUrl } from '../utils/crypto'
+import { formatBytes, formatTimestamp, getFileCategory } from '../utils/format'
+import { IconCheck, IconCopy, IconEye, IconTrash } from './Icons'
 
 export default function RecentFilesPanel({
   files,
   selectedId,
-  apiBaseUrl,
   onSelectFile,
   onRemoveFile,
   onClearHistory,
@@ -48,7 +41,7 @@ export default function RecentFilesPanel({
         <div>
           <h2 id="history-heading">Recent Uploads</h2>
           <p className="card-subtitle">
-            Saved in this browser ({files.length}). Files stay stored in PostgreSQL by ID.
+            Saved in this browser ({files.length}). Files are encrypted before upload.
           </p>
         </div>
         {files.length > 0 && (
@@ -75,7 +68,7 @@ export default function RecentFilesPanel({
         <div className="empty-state">
           <p className="empty-title">No uploads yet in this browser</p>
           <p className="empty-subtitle">
-            Upload a file above to get its shareable ID and preview link, or look up an existing ID on the right.
+            Upload a file above to get its encrypted share link, or paste an existing link on the right.
           </p>
         </div>
       ) : visibleFiles.length === 0 ? (
@@ -87,8 +80,7 @@ export default function RecentFilesPanel({
         <ul className="history-list">
           {visibleFiles.map((item) => {
             const isSelected = selectedId === item.id
-            const directUrl = getDirectFileUrl(apiBaseUrl, item.id)
-            const viewerUrl = `${window.location.origin}${window.location.pathname}?file=${encodeURIComponent(item.id)}`
+            const viewerUrl = buildShareUrl(item.id, item.key)
             const category = getFileCategory(item.contentType)
 
             return (
@@ -118,7 +110,7 @@ export default function RecentFilesPanel({
                   <button
                     type="button"
                     className={`btn btn-sm ${isSelected ? 'btn-primary' : 'btn-secondary'}`}
-                    onClick={() => onSelectFile(item.id)}
+                    onClick={() => onSelectFile(item.id, item.key || '', false)}
                   >
                     <IconEye className="icon-xs" />
                     <span>{isSelected ? 'Viewing' : 'Preview'}</span>
@@ -127,22 +119,8 @@ export default function RecentFilesPanel({
                   <button
                     type="button"
                     className="btn btn-sm btn-ghost"
-                    onClick={() => copyText(`url-${item.id}`, toAbsoluteUrl(directUrl))}
-                    title="Copy direct backend file URL"
-                  >
-                    {copiedKey === `url-${item.id}` ? (
-                      <IconCheck className="icon-xs success-icon" />
-                    ) : (
-                      <IconCopy className="icon-xs" />
-                    )}
-                    <span>{copiedKey === `url-${item.id}` ? 'Copied URL' : 'Direct URL'}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-ghost"
                     onClick={() => copyText(`share-${item.id}`, viewerUrl)}
-                    title="Copy shareable frontend viewer link"
+                    title="Copy encrypted share link"
                   >
                     {copiedKey === `share-${item.id}` ? (
                       <IconCheck className="icon-xs success-icon" />
@@ -152,23 +130,11 @@ export default function RecentFilesPanel({
                     <span>{copiedKey === `share-${item.id}` ? 'Copied Link' : 'Share Link'}</span>
                   </button>
 
-                  <a
-                    className="btn btn-sm btn-ghost"
-                    href={directUrl}
-                    download={item.originalName || item.id}
-                    target="_blank"
-                    rel="noreferrer"
-                    title="Open or download raw file"
-                  >
-                    <IconDownload className="icon-xs" />
-                    <span>Open</span>
-                  </a>
-
                   <button
                     type="button"
                     className="icon-btn danger-hover"
                     aria-label={`Remove ${item.originalName} from recent list`}
-                    title="Remove from browser history (does not delete from backend)"
+                    title="Remove from browser history"
                     onClick={() => onRemoveFile(item.id)}
                   >
                     <IconTrash className="icon-xs" />

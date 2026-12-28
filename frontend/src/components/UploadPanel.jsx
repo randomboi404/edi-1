@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { uploadFileWithProgress } from '../utils/api'
+import { encryptFile } from '../utils/crypto'
 import {
   MAX_UPLOAD_BYTES,
   RATE_LIMIT_COUNT,
@@ -51,12 +52,17 @@ export default function UploadPanel({ apiBaseUrl, onUploadSuccess }) {
 
         updateJob(job.id, { status: 'uploading', progress: 0 })
         try {
-          const result = await uploadFileWithProgress(apiBaseUrl, job.file, (pct) => {
+          const { encryptedFile, key } = await encryptFile(job.file)
+          if (encryptedFile.size > MAX_UPLOAD_BYTES) {
+            throw new Error(`Encrypted file exceeds ${formatBytes(MAX_UPLOAD_BYTES)} limit.`)
+          }
+          const result = await uploadFileWithProgress(apiBaseUrl, encryptedFile, (pct) => {
             updateJob(job.id, { progress: pct })
           })
           updateJob(job.id, { status: 'done', progress: 100, fileId: result.filename })
           onUploadSuccess({
             id: result.filename,
+            key,
             originalName: job.name,
             size: job.size,
             contentType: job.type,
@@ -172,7 +178,7 @@ export default function UploadPanel({ apiBaseUrl, onUploadSuccess }) {
             {isDragging ? 'Release to upload' : 'Drop files here or click to browse'}
           </span>
           <span className="dropzone-hint">
-            Stored in PostgreSQL with a unique shareable ID · Any file type up to{' '}
+            Encrypted in your browser before upload · Any file type up to{' '}
             {formatBytes(MAX_UPLOAD_BYTES)}
           </span>
         </div>

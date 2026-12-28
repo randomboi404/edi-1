@@ -33,26 +33,34 @@ export function formatTimestamp(ts) {
 /**
  * Extract a file ID from either a raw ID or a full URL containing /files/<id> or ?file=<id>.
  */
-export function extractFileId(rawInput) {
+export function extractFileRef(rawInput) {
   const trimmed = (rawInput || '').trim()
-  if (!trimmed) return ''
+  if (!trimmed) return { id: '', key: '' }
 
   try {
     if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
       const url = new URL(trimmed)
+      const hashParams = new URLSearchParams(url.hash.replace(/^#/, ''))
+      const key = (hashParams.get('key') || '').trim()
       const queryId = url.searchParams.get('file')
-      if (queryId) return queryId.trim()
+      if (queryId) return { id: queryId.trim(), key }
       const match = url.pathname.match(/\/files\/([^/]+)\/?$/)
-      if (match) return decodeURIComponent(match[1])
+      if (match) return { id: decodeURIComponent(match[1]), key }
     }
   } catch {
     // Fall through to simple path parsing.
   }
 
-  const pathMatch = trimmed.match(/\/files\/([^/?#]+)/)
-  if (pathMatch) return decodeURIComponent(pathMatch[1])
+  const [beforeHash, hashPart = ''] = trimmed.split('#')
+  const key = (new URLSearchParams(hashPart).get('key') || '').trim()
+  const pathMatch = beforeHash.match(/\/files\/([^/?#]+)/)
+  if (pathMatch) return { id: decodeURIComponent(pathMatch[1]), key }
 
-  return trimmed
+  return { id: beforeHash.trim(), key }
+}
+
+export function extractFileId(rawInput) {
+  return extractFileRef(rawInput).id
 }
 
 const TEXT_MIME_TYPES = new Set([
@@ -91,7 +99,7 @@ export function getFileCategory(contentType) {
  */
 export function normalizeApiBaseUrl(url) {
   const cleaned = (url || '').trim().replace(/\/+$/, '')
-  return cleaned || (import.meta.env.DEV ? '/api' : 'http://localhost:8000')
+  return cleaned || (import.meta.env.DEV ? '/api' : 'https://edi-1.onrender.com')
 }
 
 /**

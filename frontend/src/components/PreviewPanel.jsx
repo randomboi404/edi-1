@@ -1,19 +1,26 @@
 import { useEffect, useState } from 'react'
-import { fetchFileById, getDirectFileUrl } from '../utils/api'
-import { extractFileId, formatBytes, getFileCategory, toAbsoluteUrl } from '../utils/format'
+import { fetchFileById } from '../utils/api'
+import { buildShareUrl, decryptBlob } from '../utils/crypto'
+import { extractFileRef, formatBytes, getFileCategory } from '../utils/format'
 import {
   IconAlert,
   IconCheck,
   IconCopy,
   IconDownload,
-  IconExternal,
   IconFile,
   IconSearch,
 } from './Icons'
 
 const MAX_INLINE_TEXT_CHARS = 120_000
 
-export default function PreviewPanel({ apiBaseUrl, selectedId, knownFile, onSelectId }) {
+export default function PreviewPanel({
+  apiBaseUrl,
+  selectedId,
+  fileKey,
+  autoDownload,
+  knownFile,
+  onSelectId,
+}) {
   const [lookupInput, setLookupInput] = useState(selectedId || '')
   const [loading, setLoading] = useState(Boolean(selectedId))
   const [error, setError] = useState('')
@@ -38,13 +45,43 @@ export default function PreviewPanel({ apiBaseUrl, selectedId, knownFile, onSele
         const result = await fetchFileById(apiBaseUrl, selectedId, controller.signal)
         if (controller.signal.aborted) return
 
-        const category = getFileCategory(result.contentType)
-        activeObjectUrl = URL.createObjectURL(result.blob)
+        let resolvedBlob = result.blob
+        let resolvedType = result.contentType
+        let resolvedSize = result.size
+        let resolvedName = knownFile?.originalName || result.id
+
+        if (fileKey) {
+          const decrypted = await decryptBlob(result.blob, fileKey)
+          if (controller.signal.aborted) return
+          resolvedBlob = decrypted.blob
+          resolvedType = decrypted.contentType
+          resolvedSize = decrypted.size
+          resolvedName = decrypted.name || resolvedName
+        }
+
+        const category = getFileCategory(resolvedType)
+        activeObjectUrl = URL.createObjectURL(resolvedBlob)
         setObjectUrl(activeObjectUrl)
-        setFileData({ ...result, category })
+        setFileData({
+          ...result,
+          blob: resolvedBlob,
+          contentType: resolvedType,
+          size: resolvedSize,
+          originalName: resolvedName,
+          category,
+        })
+
+        if (autoDownload) {
+          const anchor = document.createElement('a')
+          anchor.href = activeObjectUrl
+          anchor.download = resolvedName
+          document.body.appendChild(anchor)
+          anchor.click()
+          anchor.remove()
+        }
 
         if (category === 'text' || category === 'svg') {
-          const text = await result.blob.text()
+          const text = await resolvedBlob.text()
           if (!controller.signal.aborted) {
             setTextContent(text)
           }
@@ -69,13 +106,13 @@ export default function PreviewPanel({ apiBaseUrl, selectedId, knownFile, onSele
         URL.revokeObjectURL(activeObjectUrl)
       }
     }
-  }, [apiBaseUrl, selectedId])
+  }, [apiBaseUrl, selectedId, fileKey, autoDownload, knownFile?.originalName])
 
   const handleLookupSubmit = (event) => {
     event.preventDefault()
-    const extracted = extractFileId(lookupInput)
-    if (!extracted) return
-    onSelectId(extracted)
+    const { id, key } = extractFileRef(lookupInput)
+    if (!id) return
+    onSelectId(id, key, Boolean(key))
   }
 
   const copyValue = async (key, value) => {
@@ -94,7 +131,7 @@ export default function PreviewPanel({ apiBaseUrl, selectedId, knownFile, onSele
     if (!objectUrl || !fileData) return
     const anchor = document.createElement('a')
     anchor.href = objectUrl
-    anchor.download = knownFile?.originalName || fileData.id
+    anchor.download = fileData.originalName || knownFile?.originalName || fileData.id
     document.body.appendChild(anchor)
     anchor.click()
     anchor.remove()
@@ -120,19 +157,15 @@ export default function PreviewPanel({ apiBaseUrl, selectedId, knownFile, onSele
     ? `${renderedText.slice(0, MAX_INLINE_TEXT_CHARS)}\n\n... [Truncated for preview]`
     : renderedText
 
-  const directUrl = selectedId ? getDirectFileUrl(apiBaseUrl, selectedId) : ''
-  const absoluteDirectUrl = directUrl ? toAbsoluteUrl(directUrl) : ''
-  const shareUrl = selectedId
-    ? `${window.location.origin}${window.location.pathname}?file=${encodeURIComponent(selectedId)}`
-    : ''
+  const shareUrl = selectedId ? buildShareUrl(selectedId, fileKey) : ''
 
   return (
     <section className="card preview-card" aria-labelledby="preview-heading">
       <div className="card-header">
         <div>
-          <h2 id="preview-heading">Retrieve & Preview</h2>
+          <h2 id="preview-heading">Retrieve &amp; Decrypt</h2>
           <p className="card-subtitle">
-            Enter a file ID or paste a <code>/files/…</code> link to inspect or download.
+            Paste a share link to automatically decrypt and download, or enter a file ID.
           </p>
         </div>
       </div>
@@ -143,10 +176,10 @@ export default function PreviewPanel({ apiBaseUrl, selectedId, knownFile, onSele
           <input
             type="text"
             className="input lookup-input"
-            placeholder="Paste file ID or /files/... link"
+            placeholder="Paste share link or file ID"
             value={lookupInput}
             onChange={(event) => setLookupInput(event.target.value)}
-            aria-label="File ID or URL"
+            aria-label="Share link or file ID"
           />
         </div>
         <button type="submit" className="btn btn-primary" disabled={!lookupInput.trim() || loading}>
@@ -161,7 +194,7 @@ export default function PreviewPanel({ apiBaseUrl, selectedId, knownFile, onSele
           </div>
           <p className="empty-title">No file selected</p>
           <p className="empty-subtitle">
-            Upload a file or paste a file ID above to preview images, videos, audio, PDFs, code, or download binaries.
+            Upload a file or paste a share link above to decrypt and preview images, videos, audio, PDFs, code, or download binaries.
           </p>
         </div>
       )}
@@ -169,7 +202,7 @@ export default function PreviewPanel({ apiBaseUrl, selectedId, knownFile, onSele
       {loading && (
         <div className="loading-state" role="status">
           <div className="spinner" aria-hidden="true" />
-          <p>Fetching <code>{selectedId}</code> from backend…</p>
+          <p>{fileKey ? 'Fetching & decrypting file…' : <>Fetching <code>{selectedId}</code>…</>}</p>
         </div>
       )}
 
@@ -188,7 +221,7 @@ export default function PreviewPanel({ apiBaseUrl, selectedId, knownFile, onSele
           <div className="preview-meta-bar">
             <div className="preview-meta-primary">
               <strong className="preview-filename">
-                {knownFile?.originalName || fileData.id}
+                {fileData.originalName || knownFile?.originalName || fileData.id}
               </strong>
               <div className="meta-chips">
                 <span className="pill">{fileData.contentType}</span>
@@ -218,16 +251,6 @@ export default function PreviewPanel({ apiBaseUrl, selectedId, knownFile, onSele
                 )}
                 <span>{copiedKey === 'share' ? 'Copied' : 'Share Link'}</span>
               </button>
-              <a
-                className="btn btn-sm btn-ghost"
-                href={directUrl}
-                target="_blank"
-                rel="noreferrer"
-                title="Open raw file in new tab"
-              >
-                <IconExternal className="icon-xs" />
-                <span>Raw</span>
-              </a>
             </div>
           </div>
 
@@ -236,7 +259,7 @@ export default function PreviewPanel({ apiBaseUrl, selectedId, knownFile, onSele
               <div className="media-frame checkerboard">
                 <img
                   src={objectUrl}
-                  alt={knownFile?.originalName || fileData.id}
+                  alt={fileData.originalName || knownFile?.originalName || fileData.id}
                   className="preview-image"
                   onLoad={(event) => {
                     setImageDims({
@@ -267,7 +290,7 @@ export default function PreviewPanel({ apiBaseUrl, selectedId, knownFile, onSele
             {fileData.category === 'pdf' && (
               <iframe
                 src={objectUrl}
-                title={knownFile?.originalName || fileData.id}
+                title={fileData.originalName || knownFile?.originalName || fileData.id}
                 className="preview-pdf"
               />
             )}
@@ -323,27 +346,27 @@ export default function PreviewPanel({ apiBaseUrl, selectedId, knownFile, onSele
                 </p>
                 <button type="button" className="btn btn-primary" onClick={downloadLoadedFile}>
                   <IconDownload className="icon-xs" />
-                  <span>Download {knownFile?.originalName || fileData.id}</span>
+                  <span>Download {fileData.originalName || knownFile?.originalName || fileData.id}</span>
                 </button>
               </div>
             )}
           </div>
 
           <div className="preview-id-footer">
-            <span className="section-label">Direct Endpoint</span>
+            <span className="section-label">Share Link</span>
             <div className="endpoint-copy-row">
-              <code className="endpoint-code">{absoluteDirectUrl}</code>
+              <code className="endpoint-code">{shareUrl}</code>
               <button
                 type="button"
                 className="btn btn-sm btn-ghost"
-                onClick={() => copyValue('direct', absoluteDirectUrl)}
+                onClick={() => copyValue('share-footer', shareUrl)}
               >
-                {copiedKey === 'direct' ? (
+                {copiedKey === 'share-footer' ? (
                   <IconCheck className="icon-xs success-icon" />
                 ) : (
                   <IconCopy className="icon-xs" />
                 )}
-                <span>{copiedKey === 'direct' ? 'Copied' : 'Copy URL'}</span>
+                <span>{copiedKey === 'share-footer' ? 'Copied' : 'Copy Link'}</span>
               </button>
             </div>
           </div>

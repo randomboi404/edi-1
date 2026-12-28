@@ -1,20 +1,14 @@
 import { useCallback, useEffect, useState } from 'react'
-import {
-  IconMoon,
-  IconSettings,
-  IconSun,
-  IconVault,
-} from './components/Icons'
+import { IconMoon, IconSun, IconVault } from './components/Icons'
 import PreviewPanel from './components/PreviewPanel'
 import RecentFilesPanel from './components/RecentFilesPanel'
 import UploadPanel from './components/UploadPanel'
 import { DEFAULT_API_BASE_URL } from './utils/api'
-import { normalizeApiBaseUrl } from './utils/format'
+import { parseKeyFromHash } from './utils/crypto'
 import './App.css'
 
-const HISTORY_STORAGE_KEY = 'edi_vault_recent_files_v1'
-const API_URL_STORAGE_KEY = 'edi_vault_api_url_v1'
-const THEME_STORAGE_KEY = 'edi_vault_theme_v1'
+const HISTORY_STORAGE_KEY = 'ciphervault_recent_files_v1'
+const THEME_STORAGE_KEY = 'ciphervault_theme_v1'
 
 function loadStoredHistory() {
   try {
@@ -39,27 +33,24 @@ function loadInitialTheme() {
   return 'light'
 }
 
-function readFileIdFromUrl() {
-  if (typeof window === 'undefined') return ''
+function readSelectionFromUrl() {
+  if (typeof window === 'undefined') return { id: '', key: '' }
   const params = new URLSearchParams(window.location.search)
-  return (params.get('file') || '').trim()
+  return {
+    id: (params.get('file') || '').trim(),
+    key: parseKeyFromHash(window.location.hash),
+  }
 }
 
 export default function App() {
+  const initialSelection = readSelectionFromUrl()
   const [recentFiles, setRecentFiles] = useState(loadStoredHistory)
-  const [selectedId, setSelectedId] = useState(readFileIdFromUrl)
+  const [selectedId, setSelectedId] = useState(initialSelection.id)
+  const [selectedKey, setSelectedKey] = useState(initialSelection.key)
+  const [autoDownload, setAutoDownload] = useState(Boolean(initialSelection.id && initialSelection.key))
   const [previewNonce, setPreviewNonce] = useState(0)
-  const [apiBaseUrl, setApiBaseUrl] = useState(() => {
-    try {
-      const saved = localStorage.getItem(API_URL_STORAGE_KEY)
-      return saved ? normalizeApiBaseUrl(saved) : DEFAULT_API_BASE_URL
-    } catch {
-      return DEFAULT_API_BASE_URL
-    }
-  })
-  const [apiDraft, setApiDraft] = useState(apiBaseUrl)
-  const [showSettings, setShowSettings] = useState(false)
   const [theme, setTheme] = useState(loadInitialTheme)
+  const apiBaseUrl = DEFAULT_API_BASE_URL
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme)
@@ -79,22 +70,34 @@ export default function App() {
   }, [recentFiles])
 
   useEffect(() => {
-    const handlePopState = () => {
-      setSelectedId(readFileIdFromUrl())
+    const handleLocationChange = () => {
+      const next = readSelectionFromUrl()
+      setSelectedId(next.id)
+      setSelectedKey(next.key)
+      setAutoDownload(Boolean(next.id && next.key))
     }
-    window.addEventListener('popstate', handlePopState)
-    return () => window.removeEventListener('popstate', handlePopState)
+    window.addEventListener('popstate', handleLocationChange)
+    window.addEventListener('hashchange', handleLocationChange)
+    return () => {
+      window.removeEventListener('popstate', handleLocationChange)
+      window.removeEventListener('hashchange', handleLocationChange)
+    }
   }, [])
 
-  const selectFile = useCallback((id) => {
-    const trimmed = (id || '').trim()
-    setSelectedId(trimmed)
+  const selectFile = useCallback((id, key = '', shouldAutoDownload = false) => {
+    const trimmedId = (id || '').trim()
+    const trimmedKey = (key || '').trim()
+    setSelectedId(trimmedId)
+    setSelectedKey(trimmedKey)
+    setAutoDownload(shouldAutoDownload)
     setPreviewNonce((n) => n + 1)
     const url = new URL(window.location.href)
-    if (trimmed) {
-      url.searchParams.set('file', trimmed)
+    if (trimmedId) {
+      url.searchParams.set('file', trimmedId)
+      url.hash = trimmedKey ? `key=${encodeURIComponent(trimmedKey)}` : ''
     } else {
       url.searchParams.delete('file')
+      url.hash = ''
     }
     window.history.replaceState({}, '', url)
   }, [])
@@ -102,7 +105,7 @@ export default function App() {
   const handleUploadSuccess = useCallback(
     (entry) => {
       setRecentFiles((prev) => [entry, ...prev.filter((item) => item.id !== entry.id)].slice(0, 50))
-      selectFile(entry.id)
+      selectFile(entry.id, entry.key || '', false)
     },
     [selectFile],
   )
@@ -118,31 +121,8 @@ export default function App() {
     setRecentFiles([])
   }
 
-  const handleSaveApiUrl = (event) => {
-    event.preventDefault()
-    const normalized = normalizeApiBaseUrl(apiDraft)
-    setApiBaseUrl(normalized)
-    setApiDraft(normalized)
-    try {
-      localStorage.setItem(API_URL_STORAGE_KEY, normalized)
-    } catch {
-      // Ignore storage write failure.
-    }
-    setShowSettings(false)
-  }
-
-  const handleResetApiUrl = () => {
-    setApiBaseUrl(DEFAULT_API_BASE_URL)
-    setApiDraft(DEFAULT_API_BASE_URL)
-    try {
-      localStorage.removeItem(API_URL_STORAGE_KEY)
-    } catch {
-      // Ignore storage write failure.
-    }
-    setShowSettings(false)
-  }
-
   const knownFile = recentFiles.find((item) => item.id === selectedId) || null
+  const activeKey = selectedKey || knownFile?.key || ''
 
   return (
     <div className="app-shell">
@@ -153,26 +133,12 @@ export default function App() {
               <IconVault className="icon-md" />
             </div>
             <div>
-              <h1 className="brand-title">EDI Vault</h1>
-              <p className="brand-subtitle">Instant file drop, retrieval &amp; in-browser preview</p>
+              <h1 className="brand-title">CipherVault</h1>
+              <p className="brand-subtitle">End-to-end encrypted file drop &amp; instant decryption</p>
             </div>
           </div>
 
           <div className="topbar-controls">
-            <button
-              type="button"
-              className={`endpoint-pill ${showSettings ? 'endpoint-pill-active' : ''}`}
-              onClick={() => {
-                setApiDraft(apiBaseUrl)
-                setShowSettings((prev) => !prev)
-              }}
-              aria-expanded={showSettings}
-              title="Configure backend API URL"
-            >
-              <IconSettings className="icon-xs" />
-              <span className="endpoint-text">{apiBaseUrl}</span>
-            </button>
-
             <button
               type="button"
               className="icon-btn theme-btn"
@@ -184,31 +150,6 @@ export default function App() {
             </button>
           </div>
         </div>
-
-        {showSettings && (
-          <div className="settings-drawer">
-            <form className="settings-form" onSubmit={handleSaveApiUrl}>
-              <label className="settings-label" htmlFor="api-url-input">
-                FastAPI Backend URL
-              </label>
-              <input
-                id="api-url-input"
-                type="text"
-                className="input input-sm settings-input"
-                value={apiDraft}
-                onChange={(event) => setApiDraft(event.target.value)}
-                placeholder="/api or http://localhost:8000"
-                required
-              />
-              <button type="submit" className="btn btn-sm btn-primary">
-                Save
-              </button>
-              <button type="button" className="btn btn-sm btn-ghost" onClick={handleResetApiUrl}>
-                Reset
-              </button>
-            </form>
-          </div>
-        )}
       </header>
 
       <main className="workspace">
@@ -217,7 +158,6 @@ export default function App() {
           <RecentFilesPanel
             files={recentFiles}
             selectedId={selectedId}
-            apiBaseUrl={apiBaseUrl}
             onSelectFile={selectFile}
             onRemoveFile={handleRemoveFile}
             onClearHistory={handleClearHistory}
@@ -226,9 +166,11 @@ export default function App() {
 
         <div className="column-secondary">
           <PreviewPanel
-            key={`${selectedId}-${previewNonce}-${apiBaseUrl}`}
+            key={`${selectedId}-${activeKey}-${previewNonce}`}
             apiBaseUrl={apiBaseUrl}
             selectedId={selectedId}
+            fileKey={activeKey}
+            autoDownload={autoDownload}
             knownFile={knownFile}
             onSelectId={selectFile}
           />
@@ -236,8 +178,8 @@ export default function App() {
       </main>
 
       <footer className="footer">
-        <span>Connected to FastAPI endpoints <code>POST /upload</code> &amp; <code>GET /files/&#123;name&#125;</code></span>
-        <span>PostgreSQL BYTEA Storage · 10 MB limit · 10 uploads/min</span>
+        <span>Connected to server</span>
+        <span>CipherVault · 10 MB limit · 10 uploads/min</span>
       </footer>
     </div>
   )
